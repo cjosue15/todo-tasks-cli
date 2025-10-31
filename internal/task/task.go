@@ -48,7 +48,7 @@ func (t *Task) ListTasks(all bool) {
 
 	for _, record := range records {
 
-		if record[3] == "false" {
+		if record[3] == "" {
 			finalRecords = append(finalRecords, record)
 		} else if all {
 			finalRecords = append(finalRecords, record)
@@ -70,8 +70,15 @@ func (t *Task) ListTasks(all bool) {
 		date, _ := time.Parse(time.RFC3339, record[2])
 		diff := timediff.TimeDiff(date)
 
+		var completedAt string = "Not completed"
+
+		if record[3] != "" {
+			timeComplete, _ := time.Parse(time.RFC3339, record[3])
+			completedAt = timediff.TimeDiff(timeComplete)
+		}
+
 		if all {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", record[0], record[1], diff, record[3])
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", record[0], record[1], diff, completedAt)
 		} else {
 			fmt.Fprintf(w, "%s\t%s\t%s\n", record[0], record[1], diff)
 		}
@@ -102,14 +109,13 @@ func (t *Task) CreateTask(title string) {
 	defer writter.Flush()
 
 	today := time.Now().Format(time.RFC3339)
-	isCompleted := false
-	err := writter.Write([]string{strconv.Itoa(lastId + 1), title, today, strconv.FormatBool(isCompleted)})
+	err := writter.Write([]string{strconv.Itoa(lastId + 1), title, today, ""})
 
 	if err != nil {
 		log.Fatalf("Unable to write to file %v", err)
 	}
 
-	log.Print("Task added successfully")
+	fmt.Print("Task added successfully")
 }
 
 func (t *Task) DeleteTask(id string) {
@@ -165,7 +171,7 @@ func (t *Task) MarkAsCompleted(id string) {
 		if record[0] == id {
 			founded = true
 
-			if record[3] == "true" {
+			if record[3] != "" {
 				isCompleted = true
 			}
 
@@ -188,7 +194,7 @@ func (t *Task) MarkAsCompleted(id string) {
 
 	for _, record := range records {
 		if record[0] == id {
-			record[3] = "true"
+			record[3] = time.Now().Format(time.RFC3339)
 		}
 	}
 
