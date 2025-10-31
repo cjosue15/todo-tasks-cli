@@ -134,8 +134,8 @@ func (t *Task) DeleteTask(id string) {
 		return
 	}
 
-	for i, record := range records {
-		if i == 0 || record[0] != id {
+	for _, record := range records {
+		if record[0] != id {
 			filteredRecords = append(filteredRecords, record)
 		}
 	}
