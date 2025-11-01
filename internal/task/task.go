@@ -1,207 +1,132 @@
 package task
 
 import (
-	"encoding/csv"
+	"errors"
 	"fmt"
-	"log"
 	"os"
-	"strconv"
 	"text/tabwriter"
 	"time"
 
+	"github.com/cjosue15/todo-tasks/internal/db"
 	"github.com/mergestat/timediff"
+	"gorm.io/gorm"
 )
 
-type Task struct{}
+type Task struct {
+	gorm.Model
+	Title       string
+	CreatedAt   time.Time
+	CompletedAt *time.Time
+}
+
+var con *gorm.DB
 
 func NewTask() *Task {
 	return &Task{}
 }
 
-func (t *Task) getFile() *os.File {
-	file, error := os.OpenFile("../tasks.csv", os.O_RDWR|os.O_APPEND|os.O_CREATE, 0644)
-
-	if error != nil {
-		log.Fatalf("Error opening CSV file : %v", error)
+func getDbConnection() *gorm.DB {
+	if con != nil {
+		return con
 	}
-
-	return file
-}
-
-func (t *Task) readFile() [][]string {
-	file := t.getFile()
-	defer file.Close()
-
-	reader := csv.NewReader(file)
-	records, err := reader.ReadAll()
-
-	if err != nil {
-		log.Fatalf("Unable to parse and read")
-	}
-
-	return records
+	con = db.ConnectDB()
+	return con
 }
 
 func (t *Task) ListTasks(all bool) {
-	records := t.readFile()
-	finalRecords := [][]string{}
+	connection := getDbConnection()
+	var tasks []Task
 
-	for _, record := range records {
+	var err error
+	if all {
+		err = connection.Find(&tasks).Error
+	} else {
+		err = connection.Where("completed_at IS NULL").Find(&tasks).Error
+	}
 
-		if record[3] == "" {
-			finalRecords = append(finalRecords, record)
-		} else if all {
-			finalRecords = append(finalRecords, record)
-		}
+	fmt.Println(tasks)
+
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error retrieving tasks:", err)
+		return
 	}
 
 	w := new(tabwriter.Writer)
 	w.Init(os.Stdout, 0, 8, 2, ' ', 0)
 
 	header := "ID\tTask\tCreated\n"
-
 	if all {
 		header = "ID\tTask\tCreated\tDone\n"
 	}
-
 	fmt.Fprintf(w, "%s", header)
 
-	for _, record := range finalRecords {
-		date, _ := time.Parse(time.RFC3339, record[2])
-		diff := timediff.TimeDiff(date)
-
-		var completedAt string = "Not completed"
-
-		if record[3] != "" {
-			timeComplete, _ := time.Parse(time.RFC3339, record[3])
-			completedAt = timediff.TimeDiff(timeComplete)
-		}
-
+	for _, tk := range tasks {
+		createTime := timediff.TimeDiff(tk.CreatedAt)
 		if all {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", record[0], record[1], diff, completedAt)
+			var completed string
+			if tk.CompletedAt == nil {
+				completed = "Not completed"
+			} else {
+				completed = timediff.TimeDiff(*tk.CompletedAt)
+			}
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", tk.ID, tk.Title, createTime, completed)
 		} else {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", record[0], record[1], diff)
+			fmt.Fprintf(w, "%d\t%s\t%s\n", tk.ID, tk.Title, createTime)
 		}
 	}
-
 	w.Flush()
+
 }
 
 func (t *Task) CreateTask(title string) {
-	file := t.getFile()
-	defer file.Close()
-
-	records := t.readFile()
-
-	lastId := 0
-
-	if len(records) > 0 {
-		var error error
-		lastId, error = strconv.Atoi(records[len(records)-1][0])
-
-		if error != nil {
-			log.Fatalf("Error converting ID to integer: %v", error)
-		}
-	}
-
-	writter := csv.NewWriter(file)
-
-	defer writter.Flush()
-
-	today := time.Now().Format(time.RFC3339)
-	err := writter.Write([]string{strconv.Itoa(lastId + 1), title, today, ""})
-
-	if err != nil {
-		log.Fatalf("Unable to write to file %v", err)
-	}
+	connection := getDbConnection()
+	today := time.Now()
+	connection.Create(&Task{Title: title, CreatedAt: today, CompletedAt: nil})
 
 	fmt.Print("Task added successfully")
 }
 
 func (t *Task) DeleteTask(id string) {
-	file := t.getFile()
-	defer file.Close()
+	connection := getDbConnection()
 
-	records := t.readFile()
-	filteredRecords := [][]string{}
+	var task Task
 
-	found := false
+	result := connection.First(&task, id)
 
-	// check if the row with the given id exists
-	for _, record := range records {
-		if record[0] == id {
-			found = true
-			break
+	if result.Error != nil {
+		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+			fmt.Fprintln(os.Stderr, "Task with ID "+id+" does not exist")
+			return
 		}
+		panic(result.Error)
 	}
 
-	if !found {
-		fmt.Fprintln(os.Stderr, "Task with ID "+id+" does not exist")
-		return
-	}
-
-	for _, record := range records {
-		if record[0] != id {
-			filteredRecords = append(filteredRecords, record)
-		}
-	}
-
-	file.Truncate(0)
-	file.Seek(0, 0)
-
-	writter := csv.NewWriter(file)
-	defer writter.Flush()
-
-	writter.WriteAll(filteredRecords)
+	connection.Delete(&task, id)
 
 	fmt.Print(`Task with ID ` + id + ` deleted successfully`)
 }
 
 func (t *Task) MarkAsCompleted(id string) {
-	file := t.getFile()
-	defer file.Close()
+	connection := getDbConnection()
 
-	records := t.readFile()
+	var task Task
 
-	founded := false
-	isCompleted := false
+	result := connection.First(&task, id)
 
-	// check if the row with the given id exists also check if the task is already completed
-	for _, record := range records {
-		if record[0] == id {
-			founded = true
-
-			if record[3] != "" {
-				isCompleted = true
-			}
-
-			break
+	if result.Error != nil {
+		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+			fmt.Fprintln(os.Stderr, "Task with ID "+id+" does not exist")
+			return
 		}
+		panic(result.Error)
 	}
 
-	if !founded {
-		fmt.Fprintln(os.Stderr, "Task with ID "+id+" does not exist")
-		return
-	}
-
-	if isCompleted {
+	if task.CompletedAt != nil {
 		fmt.Fprintln(os.Stderr, "Task with ID "+id+" is already completed")
 		return
 	}
 
-	file.Truncate(0)
-	file.Seek(0, 0)
-
-	for _, record := range records {
-		if record[0] == id {
-			record[3] = time.Now().Format(time.RFC3339)
-		}
-	}
-
-	writter := csv.NewWriter(file)
-	defer writter.Flush()
-
-	writter.WriteAll(records)
+	connection.Model(&task).Update("CompletedAt", time.Now())
 
 	fmt.Print(`Task with ID ` + id + ` marked as completed successfully`)
 }
